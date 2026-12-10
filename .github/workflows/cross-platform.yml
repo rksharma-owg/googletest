@@ -1,7 +1,7 @@
-name: GoogleTest issue 4813 cross-platform validation
+name: GoogleMock Base64 DLL export validation
 on:
   push:
-    branches: [validation/4813-cross-platform]
+    branches: [validation/base64-dll-checks]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,38 +12,22 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Windows x64 Clang GNU shared regression
-            os: windows-2022
-            tool: clang
-            shared: 'ON'
-          - name: Windows x64 Clang GNU static control
-            os: windows-2022
-            tool: clang
-            shared: 'OFF'
-          - name: Windows x64 clang-cl shared control
+          - name: Windows x64 clang-cl shared
             os: windows-2022
             tool: clang-cl
             shared: 'ON'
-          - name: Windows x64 MSVC static
+          - name: Windows x64 MSVC shared
             os: windows-2022
             tool: cl
-            shared: 'OFF'
+            shared: 'ON'
           - name: Linux x64 GCC shared
             os: ubuntu-24.04
             tool: gcc
             shared: 'ON'
-          - name: Linux x64 Clang static
-            os: ubuntu-24.04
-            tool: clang
-            shared: 'OFF'
-          - name: macOS Apple Clang shared
-            os: macos-latest
-            tool: clang
-            shared: 'ON'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
-      TESTED_SHA: 3abc13cf85b19f863317f1ad0d1df70b2d571343
+      TESTED_SHA: 227dd95f4f12133d8a194ca48a43c0c98aa39c74
       COMPILER: ${{ matrix.tool }}
       SHARED: ${{ matrix.shared }}
     steps:
@@ -78,15 +62,11 @@ jobs:
           if "%COMPILER%"=="clang" set "CXX=clang++"
           where %CXX% || exit /b 1
 
-          rem Re-run the exact shared-library regression command before enabling tests.
-          if "%COMPILER%-%SHARED%"=="clang-ON" (
-            cmake -B build-repro -G Ninja -DBUILD_SHARED_LIBS=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ || exit /b 1
-            cmake --build build-repro --verbose || exit /b 1
-          )
-
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 -DBUILD_SHARED_LIBS=%SHARED% -DCMAKE_C_COMPILER=%COMPILER% -DCMAKE_CXX_COMPILER=%CXX% -Dgtest_build_samples=ON -Dgtest_build_tests=ON -Dgmock_build_tests=ON || exit /b 1
-          cmake --build build --parallel 4 || exit /b 1
+          cmake --build build --parallel 4 --target gmock-matchers-comparisons_test gmock-internal-utils_test || exit /b 1
           set "PATH=%CD%\build\bin;%PATH%"
+          ctest --test-dir build --output-on-failure --no-tests=error -R "^gmock-(matchers-comparisons|internal-utils)_test$" || exit /b 1
+          cmake --build build --parallel 4 || exit /b 1
           ctest --test-dir build --output-on-failure --parallel 4 --no-tests=error
           exit /b %errorlevel%
           '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-build.cmd"
