@@ -1,0 +1,69 @@
+name: GoogleTest Windows Clang focused validation
+on:
+  push:
+    branches: [validation/4813-clang-controls]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clang:
+    name: ${{ matrix.name }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Baseline Clang GNU static no-RTTI reproduction
+            source: fcf5529f043a9f445af921815a8013577a69ed75
+            baseline: 'yes'
+          - name: Patched Clang GNU shared GoogleMock tests
+            source: 3abc13cf85b19f863317f1ad0d1df70b2d571343
+            baseline: 'no'
+    env:
+      TESTED_SHA: ${{ matrix.source }}
+      BASELINE: ${{ matrix.baseline }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+      - name: Build the selected checks
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          Write-Host "GoogleTest SHA: $head"
+          if ($head -ne $env:TESTED_SHA) { throw 'Unexpected source revision' }
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC C++ build tools not found' }
+          $env:GTEST_VCVARS = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          @'
+          @echo off
+          call "%GTEST_VCVARS%" || exit /b 1
+          clang++ --version || exit /b 1
+          if "%BASELINE%"=="yes" goto baseline
+
+          cmake -B build-repro -G Ninja -DBUILD_SHARED_LIBS=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ || exit /b 1
+          cmake --build build-repro --verbose || exit /b 1
+          set "SHARED=ON"
+          goto configure
+
+          :baseline
+          set "SHARED=OFF"
+
+          :configure
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 -DBUILD_SHARED_LIBS=%SHARED% -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -Dgtest_build_samples=ON -Dgtest_build_tests=ON -Dgmock_build_tests=ON || exit /b 1
+
+          if "%BASELINE%"=="yes" goto baseline_build
+          cmake --build build --parallel 4 --target gmock_test gmock_link_test gmock-more-actions_no_exception_test gtest_main_unittest || exit /b 1
+          set "PATH=%CD%\build\bin;%PATH%"
+          ctest --test-dir build --output-on-failure --no-tests=error -R "^(gmock_test|gmock_link_test|gmock-more-actions_no_exception_test|gtest_main_unittest)$"
+          exit /b %errorlevel%
+
+          :baseline_build
+          cmake --build build --parallel 4 --target gmock_main_no_rtti
+          exit /b %errorlevel%
+          '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-controls.cmd"
+          cmd.exe /d /c "$env:RUNNER_TEMP\gtest-controls.cmd"
+          exit $LASTEXITCODE
