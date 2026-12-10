@@ -1,7 +1,7 @@
-name: GoogleTest Windows shared output test baseline
+name: GoogleTest RegisterTest DLL regression baseline
 on:
   push:
-    branches: [validation/base64-windows-output-baseline]
+    branches: [validation/register-test-red]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        compiler: [clang-cl, cl]
+        compiler: [cl]
     runs-on: windows-2022
     timeout-minutes: 15
     env:
@@ -18,15 +18,24 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
           repository: google/googletest
           ref: fcf5529f043a9f445af921815a8013577a69ed75
+          path: source
           persist-credentials: false
       - name: Reproduce the shared build
         shell: pwsh
+        working-directory: source
         run: |
           $head = git rev-parse HEAD
           Write-Host "GoogleTest SHA: $head"
           if ($head -ne 'fcf5529f043a9f445af921815a8013577a69ed75') { throw 'Unexpected source revision' }
+          git apply --check ../register-test-regression.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply ../register-test-regression.patch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
           $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -40,9 +49,9 @@ jobs:
           where %CXX% || exit /b 1
           cmake --version
           cmake -B build -G Ninja -DBUILD_SHARED_LIBS=ON -DCMAKE_C_COMPILER=%COMPILER% -DCMAKE_CXX_COMPILER=%CXX% -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 -Dgtest_build_samples=ON -Dgtest_build_tests=ON -Dgmock_build_tests=ON || exit /b 1
-          cmake --build build --parallel 4 --target googletest-output-test_ || exit /b 1
+          cmake --build build --parallel 4 --target gtest_unittest || exit /b 1
           set "PATH=%CD%\build\bin;%PATH%"
-          ctest --test-dir build --output-on-failure --no-tests=error -R "^googletest-output-test$"
+          build\googletest\gtest_unittest.exe --gtest_filter=RegisterTest.*
           exit /b %errorlevel%
           '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-shared.cmd"
           cmd.exe /d /c "$env:RUNNER_TEMP\gtest-shared.cmd"
