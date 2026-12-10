@@ -481,7 +481,7 @@ struct Function<R(Args...)> {
 template <size_t I, typename T>
 using TupleElement = std::tuple_element_t<I, T>;
 
-bool Base64Unescape(const std::string& encoded, std::string* decoded);
+GTEST_API_ bool Base64Unescape(const std::string& encoded, std::string* decoded);
 
 GTEST_DISABLE_MSC_WARNINGS_POP_()  // 4100 4805
 
