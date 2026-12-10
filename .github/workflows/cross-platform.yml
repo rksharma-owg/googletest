@@ -1,0 +1,112 @@
+name: GoogleTest issue 4813 cross-platform validation
+on:
+  push:
+    branches: [validation/4813-cross-platform]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cmake:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64 Clang GNU shared regression
+            os: windows-2022
+            tool: clang
+            shared: 'ON'
+          - name: Windows x64 Clang GNU static control
+            os: windows-2022
+            tool: clang
+            shared: 'OFF'
+          - name: Windows x64 clang-cl shared control
+            os: windows-2022
+            tool: clang-cl
+            shared: 'ON'
+          - name: Windows x64 MSVC static
+            os: windows-2022
+            tool: cl
+            shared: 'OFF'
+          - name: Linux x64 GCC shared
+            os: ubuntu-24.04
+            tool: gcc
+            shared: 'ON'
+          - name: Linux x64 Clang static
+            os: ubuntu-24.04
+            tool: clang
+            shared: 'OFF'
+          - name: macOS Apple Clang shared
+            os: macos-latest
+            tool: clang
+            shared: 'ON'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      TESTED_SHA: 3abc13cf85b19f863317f1ad0d1df70b2d571343
+      COMPILER: ${{ matrix.tool }}
+      SHARED: ${{ matrix.shared }}
+    steps:
+      - name: Check out the patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify patch and baseline
+        shell: bash
+        run: |
+          set -eu
+          git log -2 --format='%H %s'
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          test "$(git rev-parse HEAD^)" = fcf5529f043a9f445af921815a8013577a69ed75
+          cmake --version
+          ninja --version
+      - name: Build and test on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC C++ build tools not found' }
+          $env:GTEST_VCVARS = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          @'
+          @echo off
+          call "%GTEST_VCVARS%" || exit /b 1
+          set "CXX=%COMPILER%"
+          if "%COMPILER%"=="clang" set "CXX=clang++"
+          where %CXX% || exit /b 1
+
+          rem Re-run the exact shared-library regression command before enabling tests.
+          if "%COMPILER%-%SHARED%"=="clang-ON" (
+            cmake -B build-repro -G Ninja -DBUILD_SHARED_LIBS=ON -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ || exit /b 1
+            cmake --build build-repro --verbose || exit /b 1
+          )
+
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 -DBUILD_SHARED_LIBS=%SHARED% -DCMAKE_C_COMPILER=%COMPILER% -DCMAKE_CXX_COMPILER=%CXX% -Dgtest_build_samples=ON -Dgtest_build_tests=ON -Dgmock_build_tests=ON || exit /b 1
+          cmake --build build --parallel 4 || exit /b 1
+          set "PATH=%CD%\build\bin;%PATH%"
+          ctest --test-dir build --output-on-failure --parallel 4 --no-tests=error
+          exit /b %errorlevel%
+          '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-build.cmd"
+          cmd.exe /d /c "$env:RUNNER_TEMP\gtest-build.cmd"
+          exit $LASTEXITCODE
+      - name: Build and test on Linux or macOS
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -eu
+          uname -sm
+          export CC="$COMPILER"
+          if [[ "$COMPILER" == gcc ]]; then
+            export CXX=g++
+          else
+            export CXX=clang++
+          fi
+          "$CXX" --version
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 \
+            -DBUILD_SHARED_LIBS="$SHARED" -Dgtest_build_samples=ON \
+            -Dgtest_build_tests=ON -Dgmock_build_tests=ON
+          cmake --build build --parallel 4
+          ctest --test-dir build --output-on-failure --parallel 4 --no-tests=error
