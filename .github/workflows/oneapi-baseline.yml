@@ -2,7 +2,7 @@ name: GoogleTest Windows oneAPI baseline
 on:
   push:
     branches: [validation/3804-oneapi-baseline]
-    paths: [.github/workflows/oneapi-baseline.yml]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
