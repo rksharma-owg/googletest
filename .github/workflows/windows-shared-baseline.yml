@@ -1,7 +1,7 @@
-name: GoogleTest Windows clang-cl shared test baseline
+name: GoogleTest Windows shared output test baseline
 on:
   push:
-    branches: [validation/4813-clang-cl-baseline]
+    branches: [validation/base64-windows-output-baseline]
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        compiler: [clang-cl]
+        compiler: [clang-cl, cl]
     runs-on: windows-2022
     timeout-minutes: 15
     env:
@@ -38,10 +38,11 @@ jobs:
           set "CXX=%COMPILER%"
           if "%COMPILER%"=="clang" set "CXX=clang++"
           where %CXX% || exit /b 1
-          %CXX% -v || exit /b 1
           cmake --version
           cmake -B build -G Ninja -DBUILD_SHARED_LIBS=ON -DCMAKE_C_COMPILER=%COMPILER% -DCMAKE_CXX_COMPILER=%CXX% -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 -Dgtest_build_samples=ON -Dgtest_build_tests=ON -Dgmock_build_tests=ON || exit /b 1
-          cmake --build build --parallel 4 --verbose --target gmock-internal-utils_test
+          cmake --build build --parallel 4 --target googletest-output-test_ || exit /b 1
+          set "PATH=%CD%\build\bin;%PATH%"
+          ctest --test-dir build --output-on-failure --no-tests=error -R "^googletest-output-test$"
           exit /b %errorlevel%
           '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-shared.cmd"
           cmd.exe /d /c "$env:RUNNER_TEMP\gtest-shared.cmd"
