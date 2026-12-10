@@ -7763,6 +7763,16 @@ TEST(RegisterTest, WasRegistered) {
   FAIL() << "Didn't find the test!";
 }
 
+class DynamicTestWithBaseFixture : public testing::Test {
+  void TestBody() override {}
+};
+
+// The factory's return type is the same fixture type used by TEST().
+auto* dynamic_test_with_base_fixture = testing::RegisterTest(
+    "RegisterTest", "SharesFixtureWithTestMacro", nullptr, nullptr, __FILE__,
+    __LINE__,
+    []() -> testing::Test* { return new DynamicTestWithBaseFixture; });
+
 // Test that the pattern globbing algorithm is linear. If not, this test should
 // time out.
 TEST(PatternGlobbingTest, MatchesFilterLinearRuntime) {
