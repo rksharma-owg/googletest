@@ -1,0 +1,48 @@
+name: GoogleTest Windows Clang shared baseline
+on:
+  push:
+    branches: [validation/4813-baseline]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  shared:
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [clang, clang-cl]
+    runs-on: windows-2022
+    timeout-minutes: 15
+    env:
+      COMPILER: ${{ matrix.compiler }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: google/googletest
+          ref: fcf5529f043a9f445af921815a8013577a69ed75
+          persist-credentials: false
+      - name: Reproduce the shared build
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          Write-Host "GoogleTest SHA: $head"
+          if ($head -ne 'fcf5529f043a9f445af921815a8013577a69ed75') { throw 'Unexpected source revision' }
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC C++ build tools not found' }
+          $env:GTEST_VCVARS = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          @'
+          @echo off
+          call "%GTEST_VCVARS%" || exit /b 1
+          set "CXX=%COMPILER%"
+          if "%COMPILER%"=="clang" set "CXX=clang++"
+          where %CXX% || exit /b 1
+          %CXX% -v || exit /b 1
+          cmake --version
+          cmake -B build -G Ninja -DBUILD_SHARED_LIBS=ON -DCMAKE_C_COMPILER=%COMPILER% -DCMAKE_CXX_COMPILER=%CXX% || exit /b 1
+          cmake --build build --verbose
+          exit /b %errorlevel%
+          '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-shared.cmd"
+          cmd.exe /d /c "$env:RUNNER_TEMP\gtest-shared.cmd"
+          exit $LASTEXITCODE
