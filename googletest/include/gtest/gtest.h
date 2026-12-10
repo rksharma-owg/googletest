@@ -2324,9 +2324,12 @@ TestInfo* RegisterTest(const char* test_suite_name, const char* test_name,
     Factory factory_;
   };
 
+  const internal::TypeId fixture_class_id = std::is_same_v<TestT, Test>
+                                                ? internal::GetTestTypeId()
+                                                : internal::GetTypeId<TestT>();
   return internal::MakeAndRegisterTestInfo(
       test_suite_name, test_name, type_param, value_param,
-      internal::CodeLocation(file, line), internal::GetTypeId<TestT>(),
+      internal::CodeLocation(file, line), fixture_class_id,
       internal::SuiteApiResolver<TestT>::GetSetUpCaseOrSuite(file, line),
       internal::SuiteApiResolver<TestT>::GetTearDownCaseOrSuite(file, line),
       new FactoryImpl{std::move(factory)});
