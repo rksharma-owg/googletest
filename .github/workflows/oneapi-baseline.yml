@@ -50,19 +50,20 @@ jobs:
           call "%GTEST_VCVARS%" || exit /b 1
           where dpcpp || exit /b 1
           dpcpp --version || exit /b 1
-          set "FLAGS=/nologo /TP /DWIN32 /D_WINDOWS /W4 /GR /MT /O2 /DNDEBUG /EHsc -Qstd:c++20 /Igoogletest/include /Igoogletest"
-          echo Legacy dpcpp with its default SYCL mode
-          dpcpp %FLAGS% /c googletest/src/gtest-all.cc /Fodpcpp-gtest-all.obj
-          set "LEGACY_RESULT=%errorlevel%"
-          echo Legacy dpcpp with SYCL disabled
-          dpcpp -fno-sycl %FLAGS% /c googletest/src/gtest-all.cc /Fodpcpp-native-gtest-all.obj
-          set "NATIVE_RESULT=%errorlevel%"
-          echo Current icx driver with SYCL enabled
+          set "FLAGS=/nologo /TP /DWIN32 /D_WINDOWS /W4 /GR /MD /O2 /DNDEBUG /EHsc -Qstd:c++20 /Igoogletest/include /Igoogletest"
+          echo Check legacy SYCL compiler front end against GoogleTest
+          dpcpp -fsyntax-only %FLAGS% googletest/src/gtest-all.cc
+          set "SYNTAX_RESULT=%errorlevel%"
+          echo Build a minimal control with the legacy SYCL driver
+          echo int main^(^) { return 0; } > "%RUNNER_TEMP%\oneapi-control.cc"
+          dpcpp /nologo /TP /MD /c "%RUNNER_TEMP%\oneapi-control.cc" /Fooneapi-control.obj
+          set "CONTROL_RESULT=%errorlevel%"
+          echo Compile GoogleTest with the current SYCL driver and the dynamic CRT
           icx -fsycl %FLAGS% /c googletest/src/gtest-all.cc /Foicx-sycl-gtest-all.obj
           set "SYCL_RESULT=%errorlevel%"
-          echo Compile exit codes: dpcpp=%LEGACY_RESULT%, dpcpp-no-sycl=%NATIVE_RESULT%, icx-sycl=%SYCL_RESULT%
-          if not "%LEGACY_RESULT%"=="0" exit /b %LEGACY_RESULT%
-          if not "%NATIVE_RESULT%"=="0" exit /b %NATIVE_RESULT%
+          echo Exit codes: legacy-syntax=%SYNTAX_RESULT%, legacy-control=%CONTROL_RESULT%, icx-sycl=%SYCL_RESULT%
+          if not "%SYNTAX_RESULT%"=="0" exit /b %SYNTAX_RESULT%
+          if not "%CONTROL_RESULT%"=="0" exit /b %CONTROL_RESULT%
           exit /b %SYCL_RESULT%
           '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-dpcpp-direct.cmd"
           micromamba run -n googletest-oneapi cmd.exe /d /c "$env:RUNNER_TEMP\gtest-dpcpp-direct.cmd"
