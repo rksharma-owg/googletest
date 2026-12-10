@@ -1,0 +1,79 @@
+name: GoogleTest Windows oneAPI baseline
+on:
+  push:
+    branches: [validation/3804-oneapi-baseline]
+    paths: [.github/workflows/oneapi-baseline.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - name: Check out current GoogleTest baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: google/googletest
+          ref: fcf5529f043a9f445af921815a8013577a69ed75
+          persist-credentials: false
+      - name: Verify source and runner
+        shell: pwsh
+        run: |
+          $head = git rev-parse HEAD
+          Write-Host "GoogleTest SHA: $head"
+          if ($head -ne 'fcf5529f043a9f445af921815a8013577a69ed75' -or $env:RUNNER_ARCH -ne 'X64') {
+            throw 'Unexpected source revision or runner architecture'
+          }
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber
+          cmake --version
+          ninja --version
+      - name: Install Intel oneAPI DPC++ compiler
+        id: install
+        uses: mamba-org/setup-micromamba@add3a49764cedee8ee24e82dfde87f5bc2914462
+        with:
+          environment-name: googletest-oneapi
+          create-args: --override-channels --channel conda-forge dpcpp_win-64=2026.2.0
+          init-shell: none
+      - name: Configure Visual Studio and record compiler drivers
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -version '[17.0,18.0)' -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'Visual Studio 2022 C++ build tools not found' }
+          "GTEST_VCVARS=$(Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat')" >> $env:GITHUB_ENV
+          micromamba list -n googletest-oneapi
+      - name: Build with current Intel drivers
+        shell: pwsh
+        run: |
+          @'
+          @echo off
+          call "%GTEST_VCVARS%" || exit /b 1
+          where icx-cl || exit /b 1
+          icx-cl --version || exit /b 1
+          cmake -S . -B build-intel -G Ninja -DCMAKE_CXX_COMPILER=icx-cl -DCMAKE_C_COMPILER=icx-cl -DCMAKE_CXX_STANDARD=20 -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -Dgtest_build_tests=ON -Dgmock_build_tests=ON || exit /b 1
+          type build-intel\CMakeCache.txt | findstr /B "CMAKE_CXX_COMPILER: CMAKE_CXX_STANDARD:"
+          cmake --build build-intel --parallel 3 --verbose || exit /b 1
+          ctest --test-dir build-intel --output-on-failure
+          exit /b %errorlevel%
+          '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-icx.cmd"
+          micromamba run -n googletest-oneapi cmd.exe /d /c "$env:RUNNER_TEMP\gtest-icx.cmd"
+          exit $LASTEXITCODE
+      - name: Probe the original DPC++ driver if present
+        if: always() && steps.install.outcome != 'failure'
+        shell: pwsh
+        run: |
+          @'
+          @echo off
+          call "%GTEST_VCVARS%" || exit /b 1
+          where dpcpp
+          if errorlevel 1 (
+            echo The current compiler package does not expose the legacy dpcpp executable.
+            exit /b 0
+          )
+          dpcpp --version || exit /b 1
+          cmake -S . -B build-dpcpp -G Ninja -DCMAKE_CXX_COMPILER=dpcpp -DCMAKE_CXX_STANDARD=20 -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded || exit /b 1
+          cmake --build build-dpcpp --target gmock_main --parallel 3 --verbose
+          exit /b %errorlevel%
+          '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-dpcpp.cmd"
+          micromamba run -n googletest-oneapi cmd.exe /d /c "$env:RUNNER_TEMP\gtest-dpcpp.cmd"
+          exit $LASTEXITCODE
