@@ -1,7 +1,7 @@
-name: GoogleMock Base64 DLL export validation
+name: GoogleTest RegisterTest DLL validation
 on:
   push:
-    branches: [validation/base64-dll-checks]
+    branches: [validation/register-test-matrix]
   workflow_dispatch:
 permissions:
   contents: read
@@ -12,38 +12,46 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Windows x64 clang-cl shared
+          - name: Windows x64 clang-cl shared full suite
             os: windows-2022
             tool: clang-cl
-            shared: 'ON'
-          - name: Windows x64 MSVC shared
+            source: 988cf8fa12cd9b01df271bd6ab4a6f063d583ced
+            full: 'ON'
+          - name: Windows x64 MSVC shared full suite
             os: windows-2022
             tool: cl
-            shared: 'ON'
+            source: 988cf8fa12cd9b01df271bd6ab4a6f063d583ced
+            full: 'ON'
+          - name: Windows x64 MSVC standalone RegisterTest fix
+            os: windows-2022
+            tool: cl
+            source: 8af00c80b28139eb8b19510878c3fe4d45b323af
+            full: 'OFF'
           - name: Linux x64 GCC shared
             os: ubuntu-24.04
             tool: gcc
-            shared: 'ON'
+            source: 8af00c80b28139eb8b19510878c3fe4d45b323af
+            full: 'ON'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     env:
-      TESTED_SHA: 227dd95f4f12133d8a194ca48a43c0c98aa39c74
+      TESTED_SHA: ${{ matrix.source }}
       COMPILER: ${{ matrix.tool }}
-      SHARED: ${{ matrix.shared }}
+      FULL_SUITE: ${{ matrix.full }}
     steps:
       - name: Check out the patch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.TESTED_SHA }}
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Verify patch and baseline
         shell: bash
         run: |
           set -eu
-          git log -2 --format='%H %s'
+          git log -3 --format='%H %s'
           test "$(git rev-parse HEAD)" = "$TESTED_SHA"
-          test "$(git rev-parse HEAD^)" = fcf5529f043a9f445af921815a8013577a69ed75
+          git merge-base --is-ancestor fcf5529f043a9f445af921815a8013577a69ed75 HEAD
           cmake --version
           ninja --version
       - name: Build and test on Windows
@@ -62,10 +70,12 @@ jobs:
           if "%COMPILER%"=="clang" set "CXX=clang++"
           where %CXX% || exit /b 1
 
-          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 -DBUILD_SHARED_LIBS=%SHARED% -DCMAKE_C_COMPILER=%COMPILER% -DCMAKE_CXX_COMPILER=%CXX% -Dgtest_build_samples=ON -Dgtest_build_tests=ON -Dgmock_build_tests=ON || exit /b 1
-          cmake --build build --parallel 4 --target gmock-matchers-comparisons_test gmock-internal-utils_test || exit /b 1
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 -DBUILD_SHARED_LIBS=ON -DCMAKE_C_COMPILER=%COMPILER% -DCMAKE_CXX_COMPILER=%CXX% -Dgtest_build_samples=ON -Dgtest_build_tests=ON -DBUILD_GMOCK=%FULL_SUITE% -Dgmock_build_tests=%FULL_SUITE% || exit /b 1
+          cmake --build build --parallel 4 --target gtest_unittest googletest-output-test_ || exit /b 1
           set "PATH=%CD%\build\bin;%PATH%"
-          ctest --test-dir build --output-on-failure --no-tests=error -R "^gmock-(matchers-comparisons|internal-utils)_test$" || exit /b 1
+          build\googletest\gtest_unittest.exe --gtest_filter=RegisterTest.* || exit /b 1
+          ctest --test-dir build --output-on-failure --no-tests=error -R "^googletest-output-test$" || exit /b 1
+          if "%FULL_SUITE%"=="OFF" exit /b 0
           cmake --build build --parallel 4 || exit /b 1
           ctest --test-dir build --output-on-failure --parallel 4 --no-tests=error
           exit /b %errorlevel%
@@ -86,7 +96,7 @@ jobs:
           fi
           "$CXX" --version
           cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 \
-            -DBUILD_SHARED_LIBS="$SHARED" -Dgtest_build_samples=ON \
+            -DBUILD_SHARED_LIBS=ON -Dgtest_build_samples=ON \
             -Dgtest_build_tests=ON -Dgmock_build_tests=ON
           cmake --build build --parallel 4
           ctest --test-dir build --output-on-failure --parallel 4 --no-tests=error
