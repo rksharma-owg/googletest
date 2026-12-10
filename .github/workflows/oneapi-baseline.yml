@@ -42,38 +42,28 @@ jobs:
           if (!$vs) { throw 'Visual Studio 2022 C++ build tools not found' }
           "GTEST_VCVARS=$(Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat')" >> $env:GITHUB_ENV
           micromamba list -n googletest-oneapi
-      - name: Build with current Intel drivers
+      - name: Compile the reported translation unit directly
         shell: pwsh
         run: |
           @'
           @echo off
           call "%GTEST_VCVARS%" || exit /b 1
-          where icx-cl || exit /b 1
-          icx-cl --version || exit /b 1
-          cmake -S . -B build-intel -G Ninja -DCMAKE_CXX_COMPILER=icx-cl -DCMAKE_C_COMPILER=icx-cl -DCMAKE_CXX_STANDARD=20 -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -Dgtest_build_tests=ON -Dgmock_build_tests=ON || exit /b 1
-          type build-intel\CMakeCache.txt | findstr /B "CMAKE_CXX_COMPILER: CMAKE_CXX_STANDARD:"
-          cmake --build build-intel --parallel 3 --verbose || exit /b 1
-          ctest --test-dir build-intel --output-on-failure
-          exit /b %errorlevel%
-          '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-icx.cmd"
-          micromamba run -n googletest-oneapi cmd.exe /d /c "$env:RUNNER_TEMP\gtest-icx.cmd"
-          exit $LASTEXITCODE
-      - name: Probe the original DPC++ driver if present
-        if: always() && steps.install.outcome != 'failure'
-        shell: pwsh
-        run: |
-          @'
-          @echo off
-          call "%GTEST_VCVARS%" || exit /b 1
-          where dpcpp
-          if errorlevel 1 (
-            echo The current compiler package does not expose the legacy dpcpp executable.
-            exit /b 0
-          )
+          where dpcpp || exit /b 1
           dpcpp --version || exit /b 1
-          cmake -S . -B build-dpcpp -G Ninja -DCMAKE_CXX_COMPILER=dpcpp -DCMAKE_CXX_STANDARD=20 -DCMAKE_BUILD_TYPE=Release -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded || exit /b 1
-          cmake --build build-dpcpp --target gmock_main --parallel 3 --verbose
-          exit /b %errorlevel%
-          '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-dpcpp.cmd"
-          micromamba run -n googletest-oneapi cmd.exe /d /c "$env:RUNNER_TEMP\gtest-dpcpp.cmd"
+          set "FLAGS=/nologo /TP /DWIN32 /D_WINDOWS /W4 /GR /MT /O2 /DNDEBUG /EHsc -Qstd:c++20 /Igoogletest/include /Igoogletest"
+          echo Legacy dpcpp with its default SYCL mode
+          dpcpp %FLAGS% /c googletest/src/gtest-all.cc /Fodpcpp-gtest-all.obj
+          set "LEGACY_RESULT=%errorlevel%"
+          echo Legacy dpcpp with SYCL disabled
+          dpcpp -fno-sycl %FLAGS% /c googletest/src/gtest-all.cc /Fodpcpp-native-gtest-all.obj
+          set "NATIVE_RESULT=%errorlevel%"
+          echo Current icx driver with SYCL enabled
+          icx -fsycl %FLAGS% /c googletest/src/gtest-all.cc /Foicx-sycl-gtest-all.obj
+          set "SYCL_RESULT=%errorlevel%"
+          echo Compile exit codes: dpcpp=%LEGACY_RESULT%, dpcpp-no-sycl=%NATIVE_RESULT%, icx-sycl=%SYCL_RESULT%
+          if not "%LEGACY_RESULT%"=="0" exit /b %LEGACY_RESULT%
+          if not "%NATIVE_RESULT%"=="0" exit /b %NATIVE_RESULT%
+          exit /b %SYCL_RESULT%
+          '@ | Set-Content -Encoding ascii "$env:RUNNER_TEMP\gtest-dpcpp-direct.cmd"
+          micromamba run -n googletest-oneapi cmd.exe /d /c "$env:RUNNER_TEMP\gtest-dpcpp-direct.cmd"
           exit $LASTEXITCODE
