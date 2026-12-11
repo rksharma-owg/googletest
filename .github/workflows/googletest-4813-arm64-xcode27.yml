@@ -1,0 +1,61 @@
+name: GoogleTest issue 4813 native macOS ARM64 validation on Xcode 27
+on:
+  push:
+    branches: [validation/native-arm64-xcode27-dec11]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cmake:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Clang shared
+            os: xcode-27
+            tool: clang
+            shared: 'ON'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      TESTED_SHA: 3abc13cf85b19f863317f1ad0d1df70b2d571343
+      COMPILER: ${{ matrix.tool }}
+      SHARED: ${{ matrix.shared }}
+    steps:
+      - name: Check out the patch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify patch and baseline
+        shell: bash
+        run: |
+          set -eu
+          git log -2 --format='%H %s'
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          test "$(git rev-parse HEAD^)" = fcf5529f043a9f445af921815a8013577a69ed75
+          cmake --version
+          ninja --version
+      - name: Build and test on macOS
+        shell: bash
+        run: |
+          set -eu
+          uname -sm
+          sw_vers
+          test "$RUNNER_OS" = macOS
+          test "$RUNNER_ARCH" = ARM64
+          test "$(uname -m)" = arm64
+          export CC="$COMPILER"
+          if [[ "$COMPILER" == gcc ]]; then
+            export CXX=g++
+          else
+            export CXX=clang++
+          fi
+          "$CXX" --version
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=17 \
+            -DBUILD_SHARED_LIBS="$SHARED" -Dgtest_build_samples=ON \
+            -Dgtest_build_tests=ON -Dgmock_build_tests=ON
+          cmake --build build --parallel 4
+          ctest --test-dir build --output-on-failure --parallel 4 --no-tests=error
