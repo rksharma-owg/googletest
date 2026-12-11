@@ -1,0 +1,112 @@
+name: GoogleTest 4813 macOS 15 presubmit equivalents
+on:
+  push:
+    branches: [validation/4813-public-presubmit-macos15-dec11]
+permissions:
+  contents: read
+env:
+  TESTED_SHA: 3abc13cf85b19f863317f1ad0d1df70b2d571343
+  BASE_SHA: fcf5529f043a9f445af921815a8013577a69ed75
+jobs:
+  cmake:
+    name: CMake static (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CMAKE_GENERATOR: Ninja
+      CTEST_OUTPUT_ON_FAILURE: 1
+      CXXFLAGS: ${{ matrix.os == 'windows-2022' && '-WX' || '' }}
+    steps:
+      - &checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - &verify
+        name: Verify exact contribution and baseline
+        run: |
+          set -eu
+          git log -2 --format='%H %P'
+          test "$(git rev-parse HEAD)" = "$TESTED_SHA"
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            test "$RUNNER_ARCH" = ARM64
+            test "$(uname -m)" = arm64
+            sw_vers
+          fi
+      - name: Set up MSVC
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+          vsversion: '2022'
+      - name: Configure
+        env:
+          DEBUG_FLAGS: ${{ runner.os == 'Windows' && '-O1 -Ob1 -Zc:inline' || '-g' }}
+        run: >-
+          cmake -B build
+          -Dgtest_build_samples=ON
+          -Dgtest_build_tests=ON
+          -Dgmock_build_tests=ON
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS_DEBUG="${DEBUG_FLAGS}"
+          -DCMAKE_CXX_FLAGS_DEBUG="${DEBUG_FLAGS}"
+          -DCMAKE_EXE_LINKER_FLAGS_DEBUG=""
+          -DCMAKE_SHARED_LINKER_FLAGS_DEBUG=""
+          -DCMAKE_CXX_STANDARD=17
+          -DBUILD_SHARED_LIBS=OFF
+          -DCMAKE_POLICY_DEFAULT_CMP0141=NEW
+          -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=""
+          -DCMAKE_JOB_POOLS="link=$(nproc 2>/dev/null || sysctl -n hw.logicalcpu || echo 4)"
+          -DCMAKE_JOB_POOL_LINK=link
+      - run: cmake --build build --parallel 4
+      - run: ctest --test-dir build --parallel 4 --repeat until-pass:3 --no-tests=error
+  bazel:
+    name: Bazel (${{ matrix.os }}, ${{ matrix.std }}, absl=${{ matrix.absl }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, toolchain: macos, std: '-std=c++17', mode: fastbuild, absl: 0}
+          - {os: macos-15, toolchain: macos, std: '-std=c++17', mode: fastbuild, absl: 1}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MSYS2_ARG_CONV_EXCL: '*'
+      USE_BAZEL_VERSION: 9.x
+    steps:
+      - *checkout
+      - *verify
+      - name: Set up Bazel
+        uses: bazel-contrib/setup-bazel@c5acdfb288317d0b5c0bbd7a396a3dc868bb0f86
+        with:
+          bazelisk-cache: true
+          bazelrc: common --config=ci
+      - run: bazel version
+      - run: bazel fetch //... --define=absl=1
+      - name: Run Bazel tests with local execution
+        env:
+          BAZEL_TOOLCHAIN: ${{ matrix.toolchain }}
+          CXXOPT_STD: ${{ matrix.std }}
+          COMPILATION_MODE: ${{ matrix.mode }}
+          ABSL_ENABLED: ${{ matrix.absl }}
+        run: >-
+          bazel test ...
+          "--config=${BAZEL_TOOLCHAIN}"
+          "--cxxopt=${CXXOPT_STD}"
+          "--host_cxxopt=${CXXOPT_STD}"
+          "--compilation_mode=${COMPILATION_MODE}"
+          "--define=absl=${ABSL_ENABLED}"
+          --jobs=4
+          --cache_test_results=no
